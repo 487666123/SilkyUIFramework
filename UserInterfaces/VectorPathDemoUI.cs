@@ -72,6 +72,7 @@ public sealed partial class VectorPathDemoUI : BaseBody
 
     private int _iconSize = 32;
     private bool _sizeDragging;
+    private bool _sizeCycling;
     private PathMesh _sizeSlider;
     private GalleryIconBatch _animatedIcons;
 
@@ -208,7 +209,14 @@ public sealed partial class VectorPathDemoUI : BaseBody
             }
         }
 
-        if (layout.SizeSlider.Contains(mouse))
+        if (layout.SizeCycleButton.Contains(mouse))
+        {
+            _sizeCycling = !_sizeCycling;
+            _sizeDragging = false;
+            return;
+        }
+
+        if (!_sizeCycling && layout.SizeSlider.Contains(mouse))
         {
             _sizeDragging = true;
             SetIconSize(layout, mouse.X);
@@ -247,7 +255,11 @@ public sealed partial class VectorPathDemoUI : BaseBody
     {
         var track = layout.SizeTrack;
         var progress = Math.Clamp((mouseX - track.Position.X) / track.Size.X, 0f, 1f);
-        var size = (int)MathF.Round(MathHelper.Lerp(MinIconSize, MaxIconSize, progress));
+        SetIconSize((int)MathF.Round(MathHelper.Lerp(MinIconSize, MaxIconSize, progress)));
+    }
+
+    private void SetIconSize(int size)
+    {
         if (_iconSize == size) return;
         _iconSize = size;
         _animatedIcons = null;
@@ -303,6 +315,10 @@ public sealed partial class VectorPathDemoUI : BaseBody
             _meshTransform = transform;
             _meshBounds = bounds;
         }
+
+        // 在每次绘制重建网格之前切换尺寸，让每一帧都走正常的尺寸变更流程。
+        if (_sizeCycling)
+            SetIconSize(_iconSize == MaxIconSize ? MaxIconSize - 1 : MaxIconSize);
 
         if (_animatedIcons is null)
         {
@@ -487,6 +503,7 @@ public sealed partial class VectorPathDemoUI : BaseBody
         FillBox(layout.GradientDivider, 0f, _outlineColor);
         FillBox(layout.LinearSampleCard, 10f, _tileColor);
         FillBox(layout.RadialSampleCard, 10f, _tileColor);
+        FillBox(layout.SizeCycleButton, 7f, _selectedColor);
         FillBox(layout.SizeTrack, 3f, _outlineColor);
         FillBox(layout.SizeTrack.Inset(0.8f * layout.Scale), 2.2f, _selectedColor);
         var titleMark = layout.TitleMark;
@@ -614,6 +631,7 @@ public sealed partial class VectorPathDemoUI : BaseBody
 
         var toolbar = layout.Toolbar;
         Draw($"{_categories[_selectedCategoryIndex].Label}  ·  {_visibleIcons.Count}", toolbar.LeftCenter + new Vector2(14f * scale, 0f), _textColor, 0.85f);
+        Draw(_sizeCycling ? "停止切换" : "逐帧切换", layout.SizeCycleButton.Center, _accentColor, 0.76f, 0.5f);
         Draw("尺寸", layout.SizeSlider.LeftCenter - new Vector2(8f * scale, 0f), _hintColor, 0.75f, 1f);
         Draw(_iconSize.ToString(), layout.SizeSlider.RightCenter + new Vector2(20f * scale, 0f), _accentColor, 0.76f, 0.5f);
         for (var i = 0; i < _visibleIcons.Count; i++)
@@ -729,6 +747,7 @@ public sealed partial class VectorPathDemoUI : BaseBody
         public Vector2 ShareButtonCenter => Box(View.ShareLayout).Center;
         public Vector2 LinearSampleOrigin => LinearSampleCard.Position + new Vector2(13f, 8f) * Scale;
         public Vector2 RadialSampleOrigin => RadialSampleCard.Position + new Vector2(48f, 7f) * Scale;
+        public GalleryBox SizeCycleButton => Box(View.SizeCycleLayout);
         public GalleryBox SizeSlider => Box(View.SizeSliderLayout);
         public GalleryBox SizeTrack => Box(View.SizeTrackLayout);
         public GalleryBox Tile(int index) => Box(View._iconSlots[index]);

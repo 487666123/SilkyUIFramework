@@ -22,6 +22,7 @@
     <ElementGroup s:Name="ContentLayout" Positioning="Absolute" Left="183px" Top="63px"
                   Width="-200px 100%" Height="-80px 100%">
         <ElementGroup s:Name="ToolbarLayout" Positioning="Absolute" Width="100%" Height="39px">
+            <View s:Name="SizeCycleLayout" Positioning="Absolute" Left="-205px 100#" Top="50#" Width="100px" Height="26px" />
             <ElementGroup s:Name="SizeSliderLayout" Positioning="Absolute" Left="-40px 100#" Top="50#"
                           Width="118px" Height="26px">
                 <View s:Name="SizeTrackLayout" Positioning="Absolute" Left="8px" Top="50#" Width="102px" Height="6px" />
