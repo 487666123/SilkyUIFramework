@@ -8,8 +8,8 @@ internal sealed record PathContour(List<PathPoint> Points, bool Closed);
 /// <summary>路径展平器：按目标像素精度将曲线展平为折线，输出点仍使用路径局部坐标。</summary>
 internal sealed class PathFlattener(Matrix transform)
 {
-    /// <summary>容差平方：以 1/2 像素为平直度阈值；比较距离平方可省去开方。</summary>
-    private const double ToleranceSquared = 0.5 * 0.5;
+    /// <summary>容差平方：以 3/8 像素为平直度阈值；比较距离平方可省去开方。</summary>
+    private const double ToleranceSquared = 9d / 64d;
 
     /// <summary>最大深度：即使尚未达到像素精度，也在此深度停止，限制细分规模。</summary>
     private const int MaxDepth = 16;
@@ -108,7 +108,7 @@ internal sealed class PathFlattener(Matrix transform)
         Cubic(points, middle, right, cd, d, depth + 1, corner);
     }
 
-    /// <summary>平直度判断：判断控制点到首尾线段的距离是否在目标像素容差内。</summary>
+    /// <summary>二次曲线平直度：控制点到首尾线段的距离在像素容差内时，可用首尾线段近似这段曲线。</summary>
     private bool IsFlat(HomogeneousPoint a, HomogeneousPoint b, HomogeneousPoint end)
     {
         var (dx, dy) = TransformDelta(a, end);
@@ -116,6 +116,7 @@ internal sealed class PathFlattener(Matrix transform)
         return IsFlat(dx, dy, dx * dx + dy * dy, x, y);
     }
 
+    /// <summary>三次曲线平直度：两个控制点到首尾线段的距离都须在像素容差内，共用首尾位移和线段长度的平方。</summary>
     private bool IsFlat(HomogeneousPoint a, HomogeneousPoint b, HomogeneousPoint c, HomogeneousPoint end)
     {
         var (dx, dy) = TransformDelta(a, end);
@@ -126,6 +127,7 @@ internal sealed class PathFlattener(Matrix transform)
         return IsFlat(dx, dy, length, second.X, second.Y);
     }
 
+    /// <summary>像素距离判断：根据首尾位移 (dx, dy)、线段长度的平方 length 和控制点相对起点的位移 (x, y)，比较点到线段的距离平方与容差平方。</summary>
     private static bool IsFlat(double dx, double dy, double length, double x, double y)
     {
         // 投影范围：投影限制在两端之间，避免把越过端点又折返的曲线误判为直线。
