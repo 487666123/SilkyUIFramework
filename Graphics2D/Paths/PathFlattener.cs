@@ -8,8 +8,8 @@ internal sealed record PathContour(List<PathPoint> Points, bool Closed);
 /// <summary>路径展平器：按目标像素精度将曲线展平为折线，输出点仍使用路径局部坐标。</summary>
 internal sealed class PathFlattener(Matrix transform)
 {
-    /// <summary>容差平方：以 3/8 像素为平直度阈值；比较距离平方可省去开方。</summary>
-    private const double ToleranceSquared = 9d / 64d;
+    /// <summary>容差平方：以 1/8 像素为平直度阈值；比较距离平方可省去开方。</summary>
+    private const double ToleranceSquared = 0.25 * 0.25;
 
     /// <summary>最大深度：即使尚未达到像素精度，也在此深度停止，限制细分规模。</summary>
     private const int MaxDepth = 16;
@@ -130,11 +130,19 @@ internal sealed class PathFlattener(Matrix transform)
     /// <summary>像素距离判断：根据首尾位移 (dx, dy)、线段长度的平方 length 和控制点相对起点的位移 (x, y)，比较点到线段的距离平方与容差平方。</summary>
     private static bool IsFlat(double dx, double dy, double length, double x, double y)
     {
-        // 投影范围：投影限制在两端之间，避免把越过端点又折返的曲线误判为直线。
-        var t = length == 0d ? 0d : Math.Clamp((x * dx + y * dy) / length, 0d, 1d);
-        x -= t * dx;
-        y -= t * dy;
-        return x * x + y * y <= ToleranceSquared;
+        var projection = x * dx + y * dy;
+        // 投影在线段外时比较到最近端点的距离，首尾重合时也走起点分支。
+        if (projection <= 0d) return x * x + y * y <= ToleranceSquared;
+        if (projection >= length)
+        {
+            x -= dx;
+            y -= dy;
+            return x * x + y * y <= ToleranceSquared;
+        }
+
+        // 线段内的距离平方等于叉积平方除以线段长度平方，移项即可省去除法。
+        var cross = dx * y - dy * x;
+        return cross * cross <= ToleranceSquared * length;
     }
 
     /// <summary>像素位移：计算两点投影到二维平面后的位移，并换算为目标像素单位。</summary>

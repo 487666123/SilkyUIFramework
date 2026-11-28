@@ -4,51 +4,88 @@ namespace SilkyUIFramework.UserInterfaces;
 
 public sealed partial class VectorPathDemoUI
 {
-    private sealed class IconPart
+    private sealed class GalleryIcon : SUISvgIcon
     {
-        private readonly SUISvgIcon _view;
-        private readonly VectorPathDemoIcons.Part _part;
-        private readonly Vector2 _size;
-        private readonly Matrix _transform;
-        private readonly double _phase;
-        private readonly PathMesh _restMesh;
+        private VectorPathDemoIcons.Icon _artwork;
+        private IconPart[] _parts = [];
+        private GalleryBox _drawBounds;
+        private Vector2 _meshSize;
+        private Matrix _meshTransform;
+        private PathMesh _drawMesh;
+
+        public void SetArtwork(VectorPathDemoIcons.Icon artwork, GalleryBox drawBounds)
+        {
+            _drawBounds = drawBounds;
+            if (_artwork == artwork) return;
+            _artwork = artwork;
+            Icon = artwork?.Artwork;
+            _parts = artwork is null ? [] : artwork.Parts.Select(part => new IconPart(part)).ToArray();
+            _drawMesh = null;
+        }
+
+        public void HideArtwork() => _drawBounds = default;
+
+        protected override (Vector2 Position, Vector2 Size) GetIconDrawBounds() => (_drawBounds.Position, _drawBounds.Size);
+
+        protected override PathMesh PrepareDrawMesh(GameTime gameTime, Vector2 size, Matrix transform)
+        {
+            var linear = new Matrix(transform.M11, transform.M12, 0f, 0f, transform.M21, transform.M22, 0f, 0f,
+                0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f);
+            var geometryChanged = _meshSize != size || _meshTransform != linear;
+            var changed = geometryChanged || _drawMesh is null;
+            var seconds = gameTime.TotalGameTime.TotalSeconds + _artwork.Phase;
+            foreach (var part in _parts)
+                changed |= part.Prepare(this, size, linear, seconds, geometryChanged);
+
+            if (changed)
+            {
+                var vertices = new List<VertexPositionColor>();
+                var indices = new List<int>();
+                foreach (var part in _parts)
+                    AppendIconMesh(vertices, indices, part.Mesh, Point.Zero);
+                _drawMesh = new PathMesh(vertices.ToArray(), indices.ToArray());
+                _meshSize = size;
+                _meshTransform = linear;
+            }
+            return _drawMesh;
+        }
+    }
+
+    private sealed class IconPart(VectorPathDemoIcons.Part part)
+    {
+        private readonly VectorPathDemoIcons.Part _part = part;
+        private PathMesh _restMesh;
         private PathMesh _endMesh;
         private float _progress;
 
-        public Point Origin { get; }
         public PathMesh Mesh { get; private set; }
 
-        public IconPart(SUISvgIcon view, VectorPathDemoIcons.Part part, Vector2 size, Matrix transform, Point origin, double phase)
-        {
-            _view = view;
-            _part = part;
-            _size = size;
-            _transform = transform;
-            _phase = phase;
-            Origin = origin;
-            Mesh = _restMesh = PrepareMesh(0f);
-        }
-
-        public bool Update(double seconds)
+        public bool Prepare(SUISvgIcon view, Vector2 size, Matrix transform, double seconds, bool geometryChanged)
         {
             var motion = _part.Motion;
-            if (!motion.IsMoving && _part.BuildLayers is null) return false;
-            var progress = MotionProgress(seconds + _phase - motion.Delay, motion.Repeat);
+            var progress = motion.IsMoving || _part.BuildLayers is not null
+                ? MotionProgress(seconds - motion.Delay, motion.Repeat)
+                : 0f;
             if (motion.Repeat && progress == 1f) progress = 0f;
-            if (progress == _progress) return false;
+            if (!geometryChanged && Mesh is not null && progress == _progress) return false;
 
-            // 姿势先作用于路径，再按当前设备像素重新计算覆盖率。
+            if (geometryChanged)
+            {
+                _restMesh = null;
+                _endMesh = null;
+            }
+            // 只准备当前姿势，静止和结束网格在首次绘制对应姿势时生成。
             Mesh = progress switch
             {
-                0f => _restMesh,
-                1f => _endMesh ??= PrepareMesh(progress),
-                _ => PrepareMesh(progress),
+                0f => _restMesh ??= PrepareMesh(view, size, transform, progress),
+                1f => _endMesh ??= PrepareMesh(view, size, transform, progress),
+                _ => PrepareMesh(view, size, transform, progress),
             };
             _progress = progress;
             return true;
         }
 
-        private PathMesh PrepareMesh(float progress)
+        private PathMesh PrepareMesh(SUISvgIcon view, Vector2 size, Matrix transform, float progress)
         {
             var motion = _part.Motion;
             var deformation = Matrix.CreateScale(1f + motion.ScaleDelta.X * progress, 1f + motion.ScaleDelta.Y * progress, 1f);
@@ -65,9 +102,9 @@ public sealed partial class VectorPathDemoUI
                 Matrix.CreateRotationZ(motion.Angle * progress) *
                 Matrix.CreateTranslation(motion.Pivot.X + motion.Shift.X * progress, motion.Pivot.Y + motion.Shift.Y * progress, 0f);
             if (progress != 0f && _part.BuildLayers is { } buildLayers)
-                return _view.PrepareLayers(buildLayers(progress), _size, _transform, pose);
+                return view.PrepareLayers(buildLayers(progress), size, transform, pose);
 
-            return _view.PrepareLayerRange(_part.FirstLayer, _part.LayerCount, _size, _transform, pose);
+            return view.PrepareLayerRange(_part.FirstLayer, _part.LayerCount, size, transform, pose);
         }
     }
 
@@ -98,48 +135,5 @@ public sealed partial class VectorPathDemoUI
         }
         var u = 1f - (left + right) * 0.5f;
         return 1f - u * u * u;
-    }
-
-    private sealed class GalleryIconBatch(List<IconPart> parts)
-    {
-        private VertexPositionColor[] _vertices = [];
-        private int[] _indices = [];
-        private PathMesh _mesh;
-
-        public PathMesh Update(double seconds)
-        {
-            var changed = _mesh is null;
-            // 所有图层都要推进动画，即使前面的图层已经触发网格更新。
-            foreach (var part in parts)
-                changed |= part.Update(seconds);
-
-            if (changed) _mesh = AssembleMesh();
-            return _mesh;
-        }
-
-        private PathMesh AssembleMesh()
-        {
-            // 动画网格的顶点数会变化。保留缓冲容量，并按原始图层顺序合批。
-            var vertexCount = 0;
-            var indexCount = 0;
-            foreach (var part in parts)
-            {
-                vertexCount += part.Mesh.Vertices.Length;
-                indexCount += part.Mesh.Indices.Length;
-            }
-            if (_vertices.Length < vertexCount) Array.Resize(ref _vertices, Math.Max(vertexCount, _vertices.Length * 2));
-            if (_indices.Length < indexCount) Array.Resize(ref _indices, Math.Max(indexCount, _indices.Length * 2));
-
-            var vertexStart = 0;
-            var indexStart = 0;
-            foreach (var part in parts)
-            {
-                var offset = new Vector3(part.Origin.X, part.Origin.Y, 0f);
-                foreach (var index in part.Mesh.Indices) _indices[indexStart++] = vertexStart + index;
-                foreach (var vertex in part.Mesh.Vertices)
-                    _vertices[vertexStart++] = new VertexPositionColor(vertex.Position + offset, vertex.Color);
-            }
-            return new PathMesh(_vertices, vertexCount, _indices, indexCount, Matrix.Identity);
-        }
     }
 }

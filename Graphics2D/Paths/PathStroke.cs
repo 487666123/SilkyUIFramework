@@ -229,6 +229,10 @@ internal sealed class PathStroker(PathStroke style, Matrix transform)
             return;
         }
 
+        if (closed && _radius > 0f && _style.Dashes.IsEmpty && _style.Join == PathLineJoin.Round &&
+            points.Count >= 3 && TryStrokeConvexContour(points))
+            return;
+
         var segmentCount = closed ? points.Count : points.Count - 1;
 
         var directions = new Vector2[segmentCount];
@@ -262,6 +266,77 @@ internal sealed class PathStroker(PathStroke style, Matrix transform)
             AddArc(points[0].Position, start, -start, Math.PI);
             AddArc(points[^1].Position, end, -end, Math.PI);
         }
+    }
+
+    /// <summary>直接构造凸形描边的外轮廓和反向内轮廓，省去内部重叠的多边形。</summary>
+    private bool TryStrokeConvexContour(List<PathPoint> points)
+    {
+        var count = points.Count;
+        var directions = new Vector2[count];
+        for (var i = 0; i < count; i++)
+        {
+            var start = points[i].Position;
+            var end = points[(i + 1) % count].Position;
+            var length = Length(start, end);
+            directions[i] = new Vector2((float)(((double)end.X - start.X) / length),
+                (float)(((double)end.Y - start.Y) / length));
+        }
+
+        var inner = new List<Vector2>(count);
+        var sweeps = new double[count];
+        var orientation = 0;
+        var totalSweep = 0d;
+        for (var i = 0; i < count; i++)
+        {
+            var before = directions[(i + count - 1) % count];
+            var after = directions[i];
+            var cross = (double)before.X * after.Y - (double)before.Y * after.X;
+            var dot = (double)before.X * after.X + (double)before.Y * after.Y;
+            if (!double.IsFinite(dot) || 1d + dot <= 1e-7d) return false;
+            if (cross != 0d)
+            {
+                var turn = Math.Sign(cross);
+                if (orientation != 0 && turn != orientation) return false;
+                orientation = turn;
+            }
+
+            sweeps[i] = Math.Atan2(cross, dot);
+            totalSweep += sweeps[i];
+            // 相邻内侧偏移直线的交点，绕向在确认凸性后统一应用。
+            inner.Add((Normal(before) + Normal(after)) * (float)(_radius / (1d + dot)));
+        }
+        // 同向转弯且恰好绕一周，排除星形等转向一致的自交轮廓。
+        if (orientation == 0 || Math.Abs(Math.Abs(totalSweep) - Math.Tau) > 1e-6d) return false;
+
+        for (var i = 0; i < count; i++)
+            inner[i] = points[i].Position + inner[i] * orientation;
+        for (var i = 0; i < count; i++)
+        {
+            var start = inner[i];
+            var end = inner[(i + 1) % count];
+            var direction = directions[i];
+            var advance = ((double)end.X - start.X) * direction.X + ((double)end.Y - start.Y) * direction.Y;
+            // 过宽的描边可能压扁内圈或让内侧边反向，此时按常规方式求并集。
+            if (!(advance > 0d) || !double.IsFinite(advance)) return false;
+        }
+
+        var outer = new List<Vector2>(count * 2);
+        var step = GetArcStep();
+        for (var i = 0; i < count; i++)
+        {
+            var center = points[i].Position;
+            var start = -orientation * Normal(directions[(i + count - 1) % count]);
+            var end = -orientation * Normal(directions[i]);
+            outer.Add(center + start * _radius);
+            if (sweeps[i] != 0d)
+                AppendArc(outer, center, start, end, sweeps[i], step);
+        }
+
+        if (orientation < 0) outer.Reverse();
+        else inner.Reverse();
+        _outlines.Add(outer);
+        _outlines.Add(inner);
+        return true;
     }
 
     private void AddJoin(PathPoint point, Vector2 before, Vector2 after)
@@ -301,15 +376,23 @@ internal sealed class PathStroker(PathStroke style, Matrix transform)
 
     private void AddArc(Vector2 center, Vector2 start, Vector2 end, double sweep)
     {
+        var points = new List<Vector2> { center, center + start * _radius };
+        AppendArc(points, center, start, end, sweep, GetArcStep());
+        AddPolygon(points);
+    }
+
+    private double GetArcStep()
+    {
         var pixelRadius = _style.Width == 0f ? _radius : _radius * Math.Sqrt(
             (double)_transform.M11 * _transform.M11 + (double)_transform.M12 * _transform.M12 +
             (double)_transform.M21 * _transform.M21 + (double)_transform.M22 * _transform.M22);
+        return Math.Max(0.01d, 2d * Math.Acos(1d - 0.125d / Math.Max(0.125d, pixelRadius)));
+    }
 
-        var step = Math.Max(0.01d, 2d * Math.Acos(1d - 0.125d / Math.Max(0.125d, pixelRadius)));
-
+    private void AppendArc(List<Vector2> points, Vector2 center, Vector2 start, Vector2 end, double sweep, double step)
+    {
         var count = Math.Max((int)Math.Ceiling(Math.Abs(sweep) / step), (int)Math.Ceiling(Math.Abs(sweep) / (Math.PI / 2d)));
-
-        var points = new List<Vector2>(count + 2) { center, center + start * _radius };
+        points.EnsureCapacity(points.Count + count);
         for (int i = 1; i < count; i++)
         {
             var (sin, cos) = Math.SinCos(sweep * i / count);
@@ -317,7 +400,6 @@ internal sealed class PathStroker(PathStroke style, Matrix transform)
                 (float)(start.X * sin + start.Y * cos)));
         }
         points.Add(center + end * _radius);
-        AddPolygon(points);
     }
 
     private void AddPolygon(List<Vector2> points)

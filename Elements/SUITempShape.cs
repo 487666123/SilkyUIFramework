@@ -6,7 +6,7 @@ namespace SilkyUIFramework.Elements;
 public sealed class SUITempShape : UIView
 {
     private readonly record struct MeshKey(Vector2 Size, float CornerRadius, bool IsCircle,
-        float StrokeWidth, float DashLength, float GapLength, Matrix Transform);
+        float StrokeWidth, float DashLength, float GapLength, float DashOffset, Matrix Transform);
 
     private static readonly PathMesh EmptyMesh = new([], []);
 
@@ -34,6 +34,9 @@ public sealed class SUITempShape : UIView
     /// <summary>虚线间隔长度，小于等于零时与实线段等长。</summary>
     public float GapLength { get; set; }
 
+    /// <summary>虚线沿轮廓的滚动偏移量。</summary>
+    public float DashOffset { get; set; }
+
     internal bool DrawFromParent { get; set; }
 
     protected override void Draw(GameTime gameTime, SpriteBatch spriteBatch)
@@ -50,7 +53,7 @@ public sealed class SUITempShape : UIView
 
         var origin = SUISvgIcon.PixelOrigin(position, spriteBatch.transformMatrix);
         transform.Translation = Vector3.Zero;
-        var key = new MeshKey(size, CornerRadius, IsCircle, StrokeWidth, DashLength, GapLength, transform);
+        var key = new MeshKey(size, CornerRadius, IsCircle, StrokeWidth, DashLength, GapLength, DashOffset, transform);
         if (_meshKey != key)
         {
             var builder = new VectorPathBuilder();
@@ -67,7 +70,7 @@ public sealed class SUITempShape : UIView
             var path = builder.Build();
             var stroke = DashLength > 0f
                 ? new PathStroke(StrokeWidth, PathLineCap.Round, PathLineJoin.Round,
-                    dashes: [DashLength, GapLength > 0f ? GapLength : DashLength])
+                    dashes: [DashLength, GapLength > 0f ? GapLength : DashLength], dashOffset: DashOffset)
                 : new PathStroke(StrokeWidth, PathLineCap.Round, PathLineJoin.Round);
 
             // 描边以路径为中心，裁剪范围要包含外侧的半个线宽。

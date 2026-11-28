@@ -42,8 +42,15 @@ public sealed class PathRenderer : IDisposable
         ArgumentNullException.ThrowIfNull(path);
         VectorPathBuilder.CheckTransform(transform);
         if (pixelBounds.Width <= 0 || pixelBounds.Height <= 0) return new PathMesh([], [], transform);
-        var tessellator = new PathTessellator(pixelBounds, path.FillRule, antialias);
-        foreach (var contour in new PathFlattener(transform).Flatten(path))
+        return PrepareFill(new PathFlattener(transform).Flatten(path), path.FillRule, transform, pixelBounds, antialias);
+    }
+
+    // 折线由调用方按同一像素变换生成，可供多个图层读取。
+    internal static PathMesh PrepareFill(List<PathContour> contours, PathFillRule fillRule, Matrix transform,
+        Rectangle pixelBounds, bool antialias = true)
+    {
+        var tessellator = new PathTessellator(pixelBounds, fillRule, antialias);
+        foreach (var contour in contours)
             tessellator.AddContour(contour.Points.Select(point => point.Position), transform);
         return tessellator.Build(transform);
     }
@@ -64,8 +71,12 @@ public sealed class PathRenderer : IDisposable
         ArgumentNullException.ThrowIfNull(stroke);
         VectorPathBuilder.CheckTransform(transform);
         if (pixelBounds.Width <= 0 || pixelBounds.Height <= 0) return new PathMesh([], [], transform);
-        var contours = new PathFlattener(transform).Flatten(path);
+        return PrepareStroke(new PathFlattener(transform).Flatten(path), stroke, transform, pixelBounds, antialias);
+    }
 
+    internal static PathMesh PrepareStroke(List<PathContour> contours, PathStroke stroke, Matrix transform,
+        Rectangle pixelBounds, bool antialias = true)
+    {
         var tessellator = new PathTessellator(pixelBounds, PathFillRule.NonZero, antialias);
 
         var outlineTransform = stroke.Width == 0f ? Matrix.Identity : transform;

@@ -110,12 +110,20 @@ public class SUISvgIcon : UIView
         base.Draw(gameTime, spriteBatch);
         if (DrawFromParent) return;
 
+        var (position, size) = GetIconDrawBounds();
+        if (size.X <= 0f || size.Y <= 0f) return;
         var transform = spriteBatch.transformMatrix;
-        var mesh = PrepareMesh(InnerBounds.Size, transform);
+        var mesh = PrepareDrawMesh(gameTime, size, transform);
         if (mesh.IsEmpty) return;
-        var origin = PixelOrigin(InnerBounds.Position, transform);
+        var origin = PixelOrigin(position, transform);
         PathRenderer.Instance.DrawInUI(spriteBatch, mesh, Color.White, origin);
     }
+
+    /// <summary>获取图标在当前界面坐标中的绘制区域。</summary>
+    protected virtual (Vector2 Position, Vector2 Size) GetIconDrawBounds() => (InnerBounds.Position, InnerBounds.Size);
+
+    /// <summary>按绘制时的状态准备图标网格。</summary>
+    protected virtual PathMesh PrepareDrawMesh(GameTime gameTime, Vector2 size, Matrix transform) => PrepareMesh(size, transform);
 
     internal static Point PixelOrigin(Vector2 position, Matrix transform)
     {
@@ -174,16 +182,26 @@ public class SUISvgIcon : UIView
         var max = Vector2.Max(Vector2.Max(Vector2.Zero, width), Vector2.Max(height, width + height));
         var bounds = new Rectangle((int)MathF.Floor(min.X), (int)MathF.Floor(min.Y),
             (int)MathF.Ceiling(max.X) - (int)MathF.Floor(min.X), (int)MathF.Ceiling(max.Y) - (int)MathF.Floor(min.Y));
+        VectorPathBuilder.CheckTransform(pathTransform);
+        if (bounds.Width <= 0 || bounds.Height <= 0) return new PathMesh([], [], pathTransform);
         var inverse = Matrix.Invert(pathTransform);
         var vertices = new List<VertexPositionColor>();
         var indices = new List<int>();
+        var flattener = new PathFlattener(pathTransform);
+        // 同次编译的图层使用同一变换，同一路径只展平一次。
+        var contoursByPath = layers.Length > 1 ? new Dictionary<VectorPath, List<PathContour>>() : null;
         foreach (var layer in layers)
         {
             var end = layer.BottomColor ?? layer.Color;
             if (layer.Color.A == 0 && end.A == 0) continue;
+            if (contoursByPath is null || !contoursByPath.TryGetValue(layer.Path, out var contours))
+            {
+                contours = flattener.Flatten(layer.Path);
+                contoursByPath?.Add(layer.Path, contours);
+            }
             var mesh = layer.Stroke is { } stroke
-                ? PathRenderer.PrepareStroke(layer.Path, stroke, pathTransform, bounds)
-                : PathRenderer.PrepareFill(layer.Path, pathTransform, bounds);
+                ? PathRenderer.PrepareStroke(contours, stroke, pathTransform, bounds)
+                : PathRenderer.PrepareFill(contours, layer.Path.FillRule, pathTransform, bounds);
             var startIndex = vertices.Count;
             foreach (var vertex in mesh.Vertices)
             {

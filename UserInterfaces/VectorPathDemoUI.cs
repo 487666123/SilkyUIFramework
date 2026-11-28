@@ -60,7 +60,7 @@ public sealed partial class VectorPathDemoUI : BaseBody
     ];
 
     private readonly SUISvgIcon[] _categorySlots = new SUISvgIcon[_categories.Length];
-    private readonly SUISvgIcon[] _iconSlots = new SUISvgIcon[VectorPathDemoIcons.All.Count];
+    private readonly GalleryIcon[] _iconSlots = new GalleryIcon[VectorPathDemoIcons.All.Count];
 
     private IReadOnlyList<VectorPathDemoIcons.Icon> _visibleIcons = VectorPathDemoIcons.All;
     private int _selectedCategoryIndex;
@@ -73,8 +73,8 @@ public sealed partial class VectorPathDemoUI : BaseBody
     private int _iconSize = 32;
     private bool _sizeDragging;
     private bool _sizeCycling;
+    private float _dashOffset;
     private PathMesh _sizeSlider;
-    private GalleryIconBatch _animatedIcons;
 
     private int _layoutColumns;
     private GalleryLayout _layout;
@@ -262,7 +262,7 @@ public sealed partial class VectorPathDemoUI : BaseBody
     {
         if (_iconSize == size) return;
         _iconSize = size;
-        _animatedIcons = null;
+        _sizeSlider = null;
     }
 
     /// <inheritdoc/>
@@ -289,14 +289,23 @@ public sealed partial class VectorPathDemoUI : BaseBody
     {
         _shareButton.IsShown = false;
         _shareTooltip.Opacity = 0f;
-        if (Main.gameMenu) return;
+        if (Main.gameMenu)
+        {
+            HideGalleryIcons();
+            return;
+        }
         var transform = SilkyUI.TransformMatrix;
 
         var viewport = spriteBatch.GraphicsDevice.Viewport;
-        if (transform.M11 <= 0f || transform.M22 <= 0f || viewport.Width <= 0 || viewport.Height <= 0) return;
+        if (transform.M11 <= 0f || transform.M22 <= 0f || viewport.Width <= 0 || viewport.Height <= 0)
+        {
+            HideGalleryIcons();
+            return;
+        }
         var viewportSize = new Vector2(viewport.Width / transform.M11, viewport.Height / transform.M22);
         if (_collapsed)
         {
+            HideGalleryIcons();
             _shareProgress = 0f;
             DrawLauncher(spriteBatch, transform, viewportSize);
             return;
@@ -311,7 +320,7 @@ public sealed partial class VectorPathDemoUI : BaseBody
             _linearSample = PrepareGradientSample(_linearSamplePath, _layout.LinearSampleOrigin, _layout.Scale, transform, bounds);
             _radialSample = PrepareGradientSample(_radialSamplePath, _layout.RadialSampleOrigin, _layout.Scale, transform, bounds);
             PrepareShareDemo(transform, bounds);
-            _animatedIcons = null;
+            _sizeSlider = null;
             _meshTransform = transform;
             _meshBounds = bounds;
         }
@@ -320,24 +329,22 @@ public sealed partial class VectorPathDemoUI : BaseBody
         if (_sizeCycling)
             SetIconSize(_iconSize == MaxIconSize ? MaxIconSize - 1 : MaxIconSize);
 
-        if (_animatedIcons is null)
-        {
-            _animatedIcons = PrepareIconGrid(_layout, transform);
-            _sizeSlider = PrepareSizeSlider(_layout, transform, bounds);
-        }
+        _sizeSlider ??= PrepareSizeSlider(_layout, transform, bounds);
 
         UpdateDrag(viewportSize);
         var offset = GetDragPixelOffset(transform);
 
         var renderer = PathRenderer.Instance;
         renderer.DrawInUI(spriteBatch, _galleryMesh, Color.White, offset);
-        var animationTime = gameTime.TotalGameTime.TotalSeconds;
-        renderer.DrawInUI(spriteBatch, _animatedIcons.Update(animationTime), Color.White, offset);
         renderer.DrawInUI(spriteBatch, _sizeSlider, Color.White, offset);
         DrawCategories(gameTime, spriteBatch, renderer, transform, offset);
         renderer.DrawGradientInUI(spriteBatch, _linearSample, _linearBrush, offset);
         renderer.DrawGradientInUI(spriteBatch, _radialSample, _radialBrush, offset);
         var displayLayout = GetDisplayLayout();
+        _dashOffset = (float)(gameTime.TotalGameTime.TotalSeconds * 24d);
+        _demoRoundRect.DashOffset = _dashOffset;
+        _demoCircle.DashOffset = _dashOffset;
+        UpdateGalleryIcons(displayLayout);
         var shapeTransform = Matrix.CreateScale(_layout.Scale, _layout.Scale, 1f) * transform;
         _demoRoundRect.DrawShape(spriteBatch, _demoRoundRect.InnerBounds.Size, displayLayout.RoundRectSample.Position, shapeTransform);
         _demoCircle.DrawShape(spriteBatch, _demoCircle.InnerBounds.Size, displayLayout.CircleSample.Position, shapeTransform);
@@ -530,25 +537,23 @@ public sealed partial class VectorPathDemoUI : BaseBody
             AppendMesh(vertices, indices, mesh, top, bottom, startY, height);
     }
 
-    private GalleryIconBatch PrepareIconGrid(GalleryLayout layout, Matrix transform)
+    private void UpdateGalleryIcons(GalleryLayout layout)
     {
         var size = new Vector2(_iconSize * layout.Scale);
-        var parts = new List<IconPart>();
         for (var i = 0; i < _visibleIcons.Count; i++)
         {
             var tile = layout.Tile(i);
             var center = tile.Position + new Vector2(tile.Size.X / 2f, 35.5f * layout.Scale);
-            var icon = _visibleIcons[i];
-            var slot = _iconSlots[i];
-            slot.Icon = icon.Artwork;
-            var origin = SUISvgIcon.PixelOrigin(center - size / 2f, transform);
-            foreach (var part in icon.Parts)
-                parts.Add(new IconPart(slot, part, size, transform, origin, icon.Phase));
+            _iconSlots[i].SetArtwork(_visibleIcons[i], new GalleryBox(center - size / 2f, size));
         }
         for (var i = _visibleIcons.Count; i < _iconSlots.Length; i++)
-            _iconSlots[i].Icon = null;
+            _iconSlots[i].HideArtwork();
+    }
 
-        return new GalleryIconBatch(parts);
+    private void HideGalleryIcons()
+    {
+        foreach (var slot in _iconSlots)
+            slot.HideArtwork();
     }
 
     private PathMesh PrepareSizeSlider(GalleryLayout layout, Matrix transform, Rectangle bounds)
@@ -691,7 +696,7 @@ public sealed partial class VectorPathDemoUI : BaseBody
 
         for (var i = 0; i < _iconSlots.Length; i++)
         {
-            var slot = new SUISvgIcon { Width = new Dimension(0f, 1f), Height = new Dimension(0f, 1f), DrawFromParent = true };
+            var slot = new GalleryIcon { Width = new Dimension(0f, 1f), Height = new Dimension(0f, 1f) };
             IconGridLayout.AddChild(slot);
             _iconSlots[i] = slot;
         }
