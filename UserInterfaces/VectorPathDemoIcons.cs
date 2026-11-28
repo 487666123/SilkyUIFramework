@@ -100,9 +100,7 @@ internal static class VectorPathDemoIcons
             Move(new(0, -2.8f), [.. Body(Box(8.5f, 6.6f, 14, 11, 1.2f), Blue, front: true, shadow: false),
                 Line(Blue.Mark, 1.6f, "M12 10H19")]),
             Still(Body(D("M4 13H10.6L12 15.5H19L20.4 13H27V19Q27 21.7 24.3 21.7H6.7Q4 21.7 4 19Z"), Blue, front: true, shadow: false))),
-        new("数据库", Still(Body(D("M6.3 5.2H24.7V19.7C24.7 25 6.3 25 6.3 19.7Z"), Pink)),
-            Still(Line(Pink.Mark, 1.6f, "M8.7 11.8C11.3 14.9 19.7 14.9 22.3 11.8M8.7 16.8C11.3 19.9 19.7 19.9 22.3 16.8")),
-            Move(new(0, 1.8f), Body(Oval(15.5f, 5.4f, 9.2f, 3.5f), Pink, front: true, shadow: false))),
+        Database(),
         new("服务器", Still(Body(Box(4, 4.3f, 23, 16.4f), Pink)),
             Still([.. Body(Box(5.5f, 5.8f, 20, 6.2f, 1.7f), Pink, front: true, shadow: false),
                 .. Body(Box(5.5f, 13, 20, 6.2f, 1.7f), Pink, front: true, shadow: false)]),
@@ -188,6 +186,54 @@ internal static class VectorPathDemoIcons
         var head = rises ? "M22 8.3L21.3 13L17.3 9Z" : "M22 16.7L17.3 16L21.3 12Z";
         return new Icon(name, Still(Body(Wide, palette)), Still(Fill(White, Screen)),
             Move(new(1f, rises ? -1.4f : 1.4f), Line(palette.Mark, 1.6f, path), Fill(palette.Mark, head)));
+    }
+
+    private static Icon Database()
+    {
+        const float width = 18.4f;
+        const float height = 23f;
+        const float ellipseDepth = 3.6f;
+        const float pressDistance = 2.4f;
+        const float bandWidth = 1.6f;
+        const float bandInset = 2f;
+
+        var top = Center.Y - height / 2f;
+        var bottom = Center.Y + height / 2f;
+        var lidCenter = new Vector2(Center.X, top + ellipseDepth);
+        var radii = new Vector2(width / 2f, ellipseDepth);
+        var lid = Oval(lidCenter.X, lidCenter.Y, radii.X, radii.Y);
+        var baseCenter = new Vector2(Center.X, bottom - radii.Y);
+
+        Layer[] BuildBody(float progress)
+        {
+            // 桶口两端接在盖子最宽处，只移动上沿，底弧和两侧的横坐标固定。
+            var mouth = lidCenter + new Vector2(0f, pressDistance * progress);
+            var side = new Vector2(radii.X, 0f);
+            var body = new VectorPathBuilder()
+                .MoveTo(mouth - side).LineTo(mouth + side)
+                .ArcTo(baseCenter, radii, 0f, MathHelper.Pi)
+                .Close().Build();
+            return Body(body, Pink);
+        }
+
+        var pressedLidBottom = lidCenter.Y + pressDistance + radii.Y;
+        var bandSpacing = (bottom - pressedLidBottom) / 3f;
+        // 裁去半椭圆两端各 30 度，避开接近竖直的弧段。根据侧边净距反推半径。
+        const float bandStartAngle = MathHelper.Pi / 6f;
+        var bandEndX = radii.X - bandInset - bandWidth / 2f;
+        var bandRadiusX = bandEndX / MathF.Cos(bandStartAngle);
+        var bandRadii = radii * (bandRadiusX / radii.X);
+        var bandSweep = MathHelper.Pi - 2f * bandStartAngle;
+        var firstBandY = pressedLidBottom + bandSpacing - bandRadii.Y;
+        var bands = new VectorPathBuilder()
+            .ArcTo(new Vector2(Center.X, firstBandY), bandRadii, bandStartAngle, bandSweep)
+            .ArcTo(new Vector2(Center.X, firstBandY + bandSpacing), bandRadii, bandStartAngle, bandSweep, moveToStart: true)
+            .Build();
+
+        return new Icon("数据库",
+            new Group(BuildBody(0f), default, BuildBody),
+            Still(Line(Pink.Mark, bandWidth, bands)),
+            Move(new(0f, pressDistance), Body(lid, Pink, front: true, shadow: false)));
     }
 
     private static Icon Funnel(string name, Palette palette) => new(name,
@@ -324,7 +370,7 @@ internal static class VectorPathDemoIcons
             var parts = new List<Part>();
             foreach (var group in groups)
             {
-                parts.Add(new Part(layers.Count, group.Layers.Length, group.Motion));
+                parts.Add(new Part(layers.Count, group.Layers.Length, group.Motion, group.BuildLayers));
                 layers.AddRange(group.Layers);
             }
             Artwork = new SvgIcon(ViewBox, layers);
@@ -335,8 +381,8 @@ internal static class VectorPathDemoIcons
         }
     }
 
-    internal readonly record struct Group(Layer[] Layers, Motion Motion);
-    internal readonly record struct Part(int FirstLayer, int LayerCount, Motion Motion);
+    internal readonly record struct Group(Layer[] Layers, Motion Motion, Func<float, Layer[]> BuildLayers = null);
+    internal readonly record struct Part(int FirstLayer, int LayerCount, Motion Motion, Func<float, Layer[]> BuildLayers);
     internal readonly record struct Motion(Vector2 Pivot, Vector2 Shift, Vector2 ScaleDelta, float Angle, float Delay,
         bool Repeat = false, bool PageFlip = false)
     {

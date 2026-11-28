@@ -149,7 +149,10 @@ public class SUISvgIcon : UIView
     }
 
     internal PathMesh PrepareLayerRange(int start, int count, Vector2 size, Matrix transform, Matrix pose) =>
-        CompileLayers(Icon.ViewBox, Icon.Layers.Slice(start, count), size, LinearPart(transform), pose);
+        PrepareLayers(Icon.Layers.Slice(start, count), size, transform, pose);
+
+    internal PathMesh PrepareLayers(ReadOnlySpan<SvgIconLayer> layers, Vector2 size, Matrix transform, Matrix pose) =>
+        CompileLayers(Icon.ViewBox, layers, size, LinearPart(transform), pose);
 
     private static Matrix LinearPart(Matrix transform) =>
         new(transform.M11, transform.M12, 0f, 0f, transform.M21, transform.M22, 0f, 0f,

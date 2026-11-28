@@ -32,7 +32,7 @@ public sealed partial class VectorPathDemoUI
         public bool Update(double seconds)
         {
             var motion = _part.Motion;
-            if (!motion.IsMoving) return false;
+            if (!motion.IsMoving && _part.BuildLayers is null) return false;
             var progress = MotionProgress(seconds + _phase - motion.Delay, motion.Repeat);
             if (motion.Repeat && progress == 1f) progress = 0f;
             if (progress == _progress) return false;
@@ -64,6 +64,9 @@ public sealed partial class VectorPathDemoUI
                 Matrix.CreateTranslation(-motion.Pivot.X, -motion.Pivot.Y, 0f) * deformation *
                 Matrix.CreateRotationZ(motion.Angle * progress) *
                 Matrix.CreateTranslation(motion.Pivot.X + motion.Shift.X * progress, motion.Pivot.Y + motion.Shift.Y * progress, 0f);
+            if (progress != 0f && _part.BuildLayers is { } buildLayers)
+                return _view.PrepareLayers(buildLayers(progress), _size, _transform, pose);
+
             return _view.PrepareLayerRange(_part.FirstLayer, _part.LayerCount, _size, _transform, pose);
         }
     }
