@@ -422,7 +422,7 @@ public sealed partial class VectorPathDemoUI : BaseBody
 
     private Vector2 ClampLauncher(Vector2 position)
     {
-        var margin = Vector2.Min(new Vector2(6f), Vector2.Max(Vector2.Zero, (_launcherViewport - _launcherSize) / 2f));
+        var margin = Vector2.Min(new Vector2(8f), Vector2.Max(Vector2.Zero, (_launcherViewport - _launcherSize) / 2f));
 
         var max = Vector2.Max(margin, _launcherViewport - _launcherSize - margin);
         return Vector2.Clamp(position, margin, max);
@@ -490,7 +490,7 @@ public sealed partial class VectorPathDemoUI : BaseBody
     {
         var origin = _dragGrabOffset is Vector2 grab ? new Vector2(Main.mouseX, Main.mouseY) - grab : _layout.Origin + _dragOffset;
 
-        var margin = Vector2.Min(new Vector2(6f), Vector2.Max(Vector2.Zero, (viewportSize - _layout.Size) / 2f));
+        var margin = Vector2.Min(new Vector2(8f), Vector2.Max(Vector2.Zero, (viewportSize - _layout.Size) / 2f));
 
         var maxOrigin = Vector2.Max(margin, viewportSize - _layout.Size - margin);
         _dragOffset = Vector2.Clamp(origin, margin, maxOrigin) - _layout.Origin;

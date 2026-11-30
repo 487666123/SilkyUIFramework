@@ -58,6 +58,17 @@ public partial class SilkyUISystem : ModSystem
 
         BodyTypeRegistry.CollectFrom(_modsWithLoadedTypes);
         SilkyUIManager.Initialize();
+
+        // 必须等待真实绘制完成，避免首次交互才触发图形后端的着色器编译。
+        void WarmUpGraphics()
+        {
+            var start = System.Diagnostics.Stopwatch.GetTimestamp();
+            Graphics2D.GraphicsWarmup.WarmUp(Mod.Assets);
+            Mod.Logger.Info($"图形工具着色器预热完成（29 个自定义 pass 及路径基础着色器），耗时 {System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds:F1} ms。");
+        }
+
+        if (Terraria.Program.IsMainThread) WarmUpGraphics();
+        else Main.RunOnMainThread(WarmUpGraphics).GetAwaiter().GetResult();
     }
 
     public override void ModifyInterfaceLayers(List<GameInterfaceLayer> layers) =>
