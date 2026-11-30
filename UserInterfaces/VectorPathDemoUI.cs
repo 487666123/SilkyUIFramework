@@ -1,6 +1,5 @@
 using SilkyUIFramework.Graphics2D.Paths;
 using SilkyUIFramework.Layout;
-using Terraria.Localization;
 
 namespace SilkyUIFramework.UserInterfaces;
 
@@ -90,10 +89,6 @@ public sealed partial class VectorPathDemoUI : BaseBody
     private Vector2? _dragGrabOffset;
     private bool _collapsed;
     private bool _closePressed;
-    private bool _pageButtonPressed;
-    private bool _showPelicanPage;
-    private PathMesh _pelicanPageMesh;
-    private PelicanFlightScene _pelicanScene;
 
     private readonly SUISvgIcon _titleMark = new() { Icon = VectorPathDemoIcons.GalleryMark };
 
@@ -192,18 +187,11 @@ public sealed partial class VectorPathDemoUI : BaseBody
             _closePressed = true;
             return;
         }
-        if (layout.PageButton.Contains(mouse))
-        {
-            _pageButtonPressed = true;
-            return;
-        }
         if (layout.Header.Contains(mouse))
         {
             _dragGrabOffset = mouse - layout.Origin;
             return;
         }
-
-        if (_showPelicanPage) return;
 
         for (var i = 0; i < _categories.Length; i++)
         {
@@ -245,16 +233,6 @@ public sealed partial class VectorPathDemoUI : BaseBody
             SetIconSize(GetDisplayLayout(), evt.MousePosition.X);
         }
         _dragGrabOffset = null;
-        if (_pageButtonPressed)
-        {
-            _pageButtonPressed = false;
-            if (!_collapsed && GetDisplayLayout().PageButton.Contains(evt.MousePosition))
-            {
-                _showPelicanPage = !_showPelicanPage;
-                _shareProgress = 0f;
-            }
-            return;
-        }
         if (_closePressed)
         {
             _closePressed = false;
@@ -298,7 +276,6 @@ public sealed partial class VectorPathDemoUI : BaseBody
             _launcherPress = null;
             _sizeDragging = false;
             _closePressed = false;
-            _pageButtonPressed = false;
         }
         var mouse = new Vector2(Main.mouseX, Main.mouseY);
         if (_sizeDragging) SetIconSize(GetDisplayLayout(), mouse.X);
@@ -339,7 +316,6 @@ public sealed partial class VectorPathDemoUI : BaseBody
         {
             _layout = ArrangeGallery(viewportSize);
             _galleryMesh = PrepareGallery(_layout, transform, bounds);
-            _pelicanPageMesh = null;
             PrepareCategoryMeshes(transform, bounds);
             _linearSample = PrepareGradientSample(_linearSamplePath, _layout.LinearSampleOrigin, _layout.Scale, transform, bounds);
             _radialSample = PrepareGradientSample(_radialSamplePath, _layout.RadialSampleOrigin, _layout.Scale, transform, bounds);
@@ -349,33 +325,22 @@ public sealed partial class VectorPathDemoUI : BaseBody
             _meshBounds = bounds;
         }
 
-        UpdateDrag(viewportSize);
-        var offset = GetDragPixelOffset(transform);
-        var displayLayout = GetDisplayLayout();
-        var renderer = PathRenderer.Instance;
-        if (_showPelicanPage)
-        {
-            HideGalleryIcons();
-            _pelicanPageMesh ??= PrepareGallery(_layout, transform, bounds, pelicanPage: true);
-            renderer.DrawInUI(spriteBatch, _pelicanPageMesh, Color.White, offset);
-            var scene = displayLayout.PelicanScene;
-            (_pelicanScene ??= new PelicanFlightScene()).Draw(gameTime, spriteBatch, scene.Position, scene.Size);
-            DrawCloseIcon(spriteBatch, renderer, transform, offset);
-            DrawLabels(spriteBatch, displayLayout);
-            return;
-        }
-
         // 在每次绘制重建网格之前切换尺寸，让每一帧都走正常的尺寸变更流程。
         if (_sizeCycling)
             SetIconSize(_iconSize == MaxIconSize ? MaxIconSize - 1 : MaxIconSize);
 
         _sizeSlider ??= PrepareSizeSlider(_layout, transform, bounds);
 
+        UpdateDrag(viewportSize);
+        var offset = GetDragPixelOffset(transform);
+
+        var renderer = PathRenderer.Instance;
         renderer.DrawInUI(spriteBatch, _galleryMesh, Color.White, offset);
         renderer.DrawInUI(spriteBatch, _sizeSlider, Color.White, offset);
         DrawCategories(gameTime, spriteBatch, renderer, transform, offset);
         renderer.DrawGradientInUI(spriteBatch, _linearSample, _linearBrush, offset);
         renderer.DrawGradientInUI(spriteBatch, _radialSample, _radialBrush, offset);
+        var displayLayout = GetDisplayLayout();
         _dashOffset = (float)(gameTime.TotalGameTime.TotalSeconds * 24d);
         _demoRoundRect.DashOffset = _dashOffset;
         _demoCircle.DashOffset = _dashOffset;
@@ -531,7 +496,7 @@ public sealed partial class VectorPathDemoUI : BaseBody
         _dragOffset = Vector2.Clamp(origin, margin, maxOrigin) - _layout.Origin;
     }
 
-    private PathMesh PrepareGallery(GalleryLayout layout, Matrix transform, Rectangle bounds, bool pelicanPage = false)
+    private PathMesh PrepareGallery(GalleryLayout layout, Matrix transform, Rectangle bounds)
     {
         var vertices = new List<VertexPositionColor>();
 
@@ -539,12 +504,6 @@ public sealed partial class VectorPathDemoUI : BaseBody
         FillBox(layout.Panel, 19f, _outlineColor);
         FillBox(layout.Panel.Inset(layout.Scale), 18f, _panelColor);
         FillBox(layout.HeaderDivider, 0f, _outlineColor);
-        FillBox(layout.PageButton, 7f, _selectedColor);
-        var titleMark = layout.TitleMark;
-        AppendIconMesh(vertices, indices, _titleMark.PrepareMesh(titleMark.Size, transform),
-            SUISvgIcon.PixelOrigin(titleMark.Position, transform));
-        if (pelicanPage) return new PathMesh(vertices.ToArray(), indices.ToArray());
-
         FillBox(layout.SideDivider, 0f, _outlineColor);
         FillBox(layout.Toolbar, 11f, _outlineColor);
         FillBox(layout.Toolbar.Inset(layout.Scale), 10f, _panelColor);
@@ -554,6 +513,9 @@ public sealed partial class VectorPathDemoUI : BaseBody
         FillBox(layout.SizeCycleButton, 7f, _selectedColor);
         FillBox(layout.SizeTrack, 3f, _outlineColor);
         FillBox(layout.SizeTrack.Inset(0.8f * layout.Scale), 2.2f, _selectedColor);
+        var titleMark = layout.TitleMark;
+        AppendIconMesh(vertices, indices, _titleMark.PrepareMesh(titleMark.Size, transform),
+            SUISvgIcon.PixelOrigin(titleMark.Position, transform));
 
         var tiles = new VectorPathBuilder();
         for (var i = 0; i < _visibleIcons.Count; i++)
@@ -655,15 +617,12 @@ public sealed partial class VectorPathDemoUI : BaseBody
     private void DrawLabels(SpriteBatch spriteBatch, GalleryLayout layout)
     {
         var font = FontAssets.MouseText.Value;
-        var scale = layout.Scale;
-        var pelicanTitle = Language.GetTextValue("Mods.SilkyUIFramework.VectorPathDemo.PelicanPage");
-        var galleryTitle = Language.GetTextValue("Mods.SilkyUIFramework.VectorPathDemo.IconGallery");
-        Draw(_showPelicanPage ? pelicanTitle : "SilkyUI 图标库",
-            layout.Header.LeftCenter + new Vector2(53f * scale, 0f), _textColor, 1.04f);
-        Draw(_showPelicanPage ? galleryTitle : pelicanTitle, layout.PageButton.Center, _accentColor, 0.78f, 0.5f);
-        if (_showPelicanPage) return;
 
-        Draw("拖动标题栏移动", layout.PageButton.LeftCenter - new Vector2(12f * scale, 0f), _hintColor, 0.76f, 1f);
+        var scale = layout.Scale;
+
+        var header = layout.Header;
+        Draw("SilkyUI 图标库", header.LeftCenter + new Vector2(53f * scale, 0f), _textColor, 1.04f);
+        Draw("拖动标题栏移动", layout.CloseButton.LeftCenter - new Vector2(12f * scale, 0f), _hintColor, 0.76f, 1f);
         Draw("分类", layout.Category(0).LeftCenter + new Vector2(11f, -30.5f) * scale, _hintColor, 0.78f);
         for (var i = 0; i < _categories.Length; i++)
         {
@@ -779,8 +738,6 @@ public sealed partial class VectorPathDemoUI : BaseBody
         public GalleryBox Panel => new(Origin, Size);
         public GalleryBox Header => Box(View.HeaderLayout);
         public GalleryBox CloseButton => Box(View.CloseLayout);
-        public GalleryBox PageButton => new(CloseButton.LeftCenter - new Vector2(124f, 15f) * Scale, new Vector2(112f, 30f) * Scale);
-        public GalleryBox PelicanScene => new(Origin + new Vector2(12f, 62f) * Scale, Size - new Vector2(24f, 74f) * Scale);
         public GalleryBox HeaderDivider => Box(View.HeaderDividerLayout);
         public GalleryBox SideDivider => Box(View.SideDividerLayout);
         public GalleryBox TitleMark => Box(View.TitleMarkLayout);

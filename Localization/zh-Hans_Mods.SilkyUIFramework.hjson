@@ -1,8 +1,3 @@
-VectorPathDemo: {
-	PelicanPage: 鹈鹕飞行
-	IconGallery: 返回图标库
-}
-
 Configs: {
 	SilkyUIClientConfig: {
 		DisplayName: 客户端配置
