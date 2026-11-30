@@ -1,3 +1,8 @@
+VectorPathDemo: {
+	PelicanPage: Pelican Flight
+	IconGallery: Icon Gallery
+}
+
 Configs: {
 	SilkyUIClientConfig: {
 		DisplayName: Client Configuration
