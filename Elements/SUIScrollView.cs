@@ -7,6 +7,13 @@ public class SUIScrollContainer(SUIScrollView scrollView) : UIElementGroup
 {
     public SUIScrollView ScrollView { get; } = scrollView;
 
+    protected override void PrepareChildrenDraw(GameTime gameTime, DrawPreparationContext context)
+    {
+        var innerBounds = ScrollView.Mask.InnerBounds;
+        foreach (var child in ElementsInOrder.Where(el => el.OuterBounds.Intersects(innerBounds)))
+            child.HandlePrepareDraw(gameTime, context);
+    }
+
     public override void DrawChildren(GameTime gameTime, SpriteBatch spriteBatch)
     {
         var innerBounds = ScrollView.Mask.InnerBounds;

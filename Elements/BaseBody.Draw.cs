@@ -1,4 +1,6 @@
-﻿namespace SilkyUIFramework.Elements;
+using SilkyUIFramework.Graphics2D.Paths;
+
+namespace SilkyUIFramework.Elements;
 
 /// <summary>
 /// BaseBody 绘制扩展。
@@ -10,6 +12,7 @@ public abstract partial class BaseBody
     /// 待处理截图请求标记：由 RequestScreenshot 设置，进入离屏分支时清除。
     /// </summary>
     private bool _captureRequested;
+    private readonly PathMeshPreparationBatch _pathPreparation = new();
 
     /// <summary>
     /// 生成默认截图保存路径（我的文档\My Games\Terraria\tModLoader\{name}.png）。
@@ -145,6 +148,21 @@ public abstract partial class BaseBody
     /// </summary>
     protected virtual void DrawBodyCore(GameTime gameTime, SpriteBatch spriteBatch)
     {
+        // 此处已经绑定实际渲染目标，直绘和离屏绘制均使用本轮的真实坐标。
+        var viewport = spriteBatch.GraphicsDevice.Viewport;
+        var bounds = new Rectangle(0, 0, viewport.Width, viewport.Height);
+        var clip = spriteBatch.GraphicsDevice.ScissorRectangle;
+        clip.Offset(-viewport.X, -viewport.Y);
+        try
+        {
+            HandlePrepareDraw(gameTime, new DrawPreparationContext(_pathPreparation,
+                spriteBatch.transformMatrix, bounds, Rectangle.Intersect(bounds, clip)));
+            _pathPreparation.Execute();
+        }
+        finally
+        {
+            _pathPreparation.Clear();
+        }
         base.HandleDraw(gameTime, spriteBatch);
     }
 

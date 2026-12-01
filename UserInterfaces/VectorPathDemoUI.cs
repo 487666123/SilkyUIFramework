@@ -285,7 +285,7 @@ public sealed partial class VectorPathDemoUI : BaseBody
     }
 
     /// <inheritdoc/>
-    protected override void Draw(GameTime gameTime, SpriteBatch spriteBatch)
+    protected override void PrepareDraw(GameTime gameTime, DrawPreparationContext context)
     {
         _shareButton.IsShown = false;
         _shareTooltip.Opacity = 0f;
@@ -294,9 +294,9 @@ public sealed partial class VectorPathDemoUI : BaseBody
             HideGalleryIcons();
             return;
         }
-        var transform = SilkyUI.TransformMatrix;
+        var transform = context.Transform;
 
-        var viewport = spriteBatch.GraphicsDevice.Viewport;
+        var viewport = context.PixelBounds;
         if (transform.M11 <= 0f || transform.M22 <= 0f || viewport.Width <= 0 || viewport.Height <= 0)
         {
             HideGalleryIcons();
@@ -307,7 +307,6 @@ public sealed partial class VectorPathDemoUI : BaseBody
         {
             HideGalleryIcons();
             _shareProgress = 0f;
-            DrawLauncher(spriteBatch, transform, viewportSize);
             return;
         }
 
@@ -325,13 +324,30 @@ public sealed partial class VectorPathDemoUI : BaseBody
             _meshBounds = bounds;
         }
 
-        // 在每次绘制重建网格之前切换尺寸，让每一帧都走正常的尺寸变更流程。
+        // 在收集子图标请求之前切换尺寸，让每一帧都走正常的尺寸变更流程。
         if (_sizeCycling)
             SetIconSize(_iconSize == MaxIconSize ? MaxIconSize - 1 : MaxIconSize);
 
         _sizeSlider ??= PrepareSizeSlider(_layout, transform, bounds);
 
         UpdateDrag(viewportSize);
+        UpdateGalleryIcons(GetDisplayLayout());
+
+        base.PrepareDraw(gameTime, context);
+    }
+
+    /// <inheritdoc/>
+    protected override void Draw(GameTime gameTime, SpriteBatch spriteBatch)
+    {
+        if (Main.gameMenu) return;
+        var transform = SilkyUI.TransformMatrix;
+        var viewport = spriteBatch.GraphicsDevice.Viewport;
+        if (transform.M11 <= 0f || transform.M22 <= 0f || viewport.Width <= 0 || viewport.Height <= 0) return;
+        if (_collapsed)
+        {
+            DrawLauncher(spriteBatch, transform, new Vector2(viewport.Width / transform.M11, viewport.Height / transform.M22));
+            return;
+        }
         var offset = GetDragPixelOffset(transform);
 
         var renderer = PathRenderer.Instance;
@@ -344,7 +360,6 @@ public sealed partial class VectorPathDemoUI : BaseBody
         _dashOffset = (float)(gameTime.TotalGameTime.TotalSeconds * 24d);
         _demoRoundRect.DashOffset = _dashOffset;
         _demoCircle.DashOffset = _dashOffset;
-        UpdateGalleryIcons(displayLayout);
         var shapeTransform = Matrix.CreateScale(_layout.Scale, _layout.Scale, 1f) * transform;
         _demoRoundRect.DrawShape(spriteBatch, _demoRoundRect.InnerBounds.Size, displayLayout.RoundRectSample.Position, shapeTransform);
         _demoCircle.DrawShape(spriteBatch, _demoCircle.InnerBounds.Size, displayLayout.CircleSample.Position, shapeTransform);

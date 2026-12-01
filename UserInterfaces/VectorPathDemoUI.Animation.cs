@@ -27,27 +27,68 @@ public sealed partial class VectorPathDemoUI
 
         protected override (Vector2 Position, Vector2 Size) GetIconDrawBounds() => (_drawBounds.Position, _drawBounds.Size);
 
+        protected override void CollectDrawMesh(GameTime gameTime, Vector2 size, Matrix transform, PathMeshPreparationBatch batch)
+        {
+            if (_artwork is null) return;
+            var linear = GetLinear(transform);
+            var geometryChanged = _meshSize != size || _meshTransform != linear;
+            var seconds = gameTime.TotalGameTime.TotalSeconds + _artwork.Phase;
+            if (!geometryChanged && _drawMesh is not null && !_parts.Any(part => part.NeedsPrepare(seconds))) return;
+
+            // 工作线程只修改本次请求独占的部件副本，不能读取或修改控件。
+            var icon = Icon;
+            var parts = _parts.Select(part => part.Copy()).ToArray();
+            batch.Add(() => BuildMesh(icon, parts, size, linear, seconds, geometryChanged), mesh =>
+            {
+                _parts = parts;
+                _drawMesh = mesh;
+                _meshSize = size;
+                _meshTransform = linear;
+            });
+        }
+
+        private static Matrix GetLinear(Matrix transform) =>
+            new(transform.M11, transform.M12, 0f, 0f, transform.M21, transform.M22, 0f, 0f,
+                0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f);
+
         protected override PathMesh PrepareDrawMesh(GameTime gameTime, Vector2 size, Matrix transform)
         {
-            var linear = new Matrix(transform.M11, transform.M12, 0f, 0f, transform.M21, transform.M22, 0f, 0f,
-                0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f);
+            var linear = GetLinear(transform);
             var geometryChanged = _meshSize != size || _meshTransform != linear;
-            var changed = geometryChanged || _drawMesh is null;
             var seconds = gameTime.TotalGameTime.TotalSeconds + _artwork.Phase;
-            foreach (var part in _parts)
-                changed |= part.Prepare(this, size, linear, seconds, geometryChanged);
-
-            if (changed)
+            if (geometryChanged || _drawMesh is null || _parts.Any(part => part.NeedsPrepare(seconds)))
             {
-                var vertices = new List<VertexPositionColor>();
-                var indices = new List<int>();
-                foreach (var part in _parts)
-                    AppendIconMesh(vertices, indices, part.Mesh, Point.Zero);
-                _drawMesh = new PathMesh(vertices.ToArray(), indices.ToArray());
+                _drawMesh = BuildMesh(Icon, _parts, size, linear, seconds, geometryChanged);
                 _meshSize = size;
                 _meshTransform = linear;
             }
             return _drawMesh;
+        }
+
+        private static PathMesh BuildMesh(SvgIcon icon, IconPart[] parts, Vector2 size, Matrix linear,
+            double seconds, bool geometryChanged)
+        {
+            var vertexCount = 0;
+            var indexCount = 0;
+            foreach (var part in parts)
+            {
+                part.Prepare(icon, size, linear, seconds, geometryChanged);
+                vertexCount = checked(vertexCount + part.Mesh.Vertices.Length);
+                indexCount = checked(indexCount + part.Mesh.Indices.Length);
+            }
+
+            var vertices = new VertexPositionColor[vertexCount];
+            var indices = new int[indexCount];
+            var vertexOffset = 0;
+            var indexOffset = 0;
+            foreach (var part in parts)
+            {
+                var mesh = part.Mesh;
+                mesh.Vertices.CopyTo(vertices.AsSpan(vertexOffset));
+                foreach (var index in mesh.Indices) indices[indexOffset++] = index + vertexOffset;
+                vertexOffset += mesh.Vertices.Length;
+            }
+            return new PathMesh(vertices, indices);
         }
     }
 
@@ -60,14 +101,23 @@ public sealed partial class VectorPathDemoUI
 
         public PathMesh Mesh { get; private set; }
 
-        public bool Prepare(SUISvgIcon view, Vector2 size, Matrix transform, double seconds, bool geometryChanged)
+        public IconPart Copy() => (IconPart)MemberwiseClone();
+
+        public bool NeedsPrepare(double seconds) => Mesh is null || GetProgress(seconds) != _progress;
+
+        private float GetProgress(double seconds)
         {
             var motion = _part.Motion;
             var progress = motion.IsMoving || _part.BuildLayers is not null
                 ? MotionProgress(seconds - motion.Delay, motion.Repeat)
                 : 0f;
-            if (motion.Repeat && progress == 1f) progress = 0f;
-            if (!geometryChanged && Mesh is not null && progress == _progress) return false;
+            return motion.Repeat && progress == 1f ? 0f : progress;
+        }
+
+        public void Prepare(SvgIcon icon, Vector2 size, Matrix transform, double seconds, bool geometryChanged)
+        {
+            var progress = GetProgress(seconds);
+            if (!geometryChanged && Mesh is not null && progress == _progress) return;
 
             if (geometryChanged)
             {
@@ -77,15 +127,14 @@ public sealed partial class VectorPathDemoUI
             // 只准备当前姿势，静止和结束网格在首次绘制对应姿势时生成。
             Mesh = progress switch
             {
-                0f => _restMesh ??= PrepareMesh(view, size, transform, progress),
-                1f => _endMesh ??= PrepareMesh(view, size, transform, progress),
-                _ => PrepareMesh(view, size, transform, progress),
+                0f => _restMesh ??= PrepareMesh(icon, size, transform, progress),
+                1f => _endMesh ??= PrepareMesh(icon, size, transform, progress),
+                _ => PrepareMesh(icon, size, transform, progress),
             };
             _progress = progress;
-            return true;
         }
 
-        private PathMesh PrepareMesh(SUISvgIcon view, Vector2 size, Matrix transform, float progress)
+        private PathMesh PrepareMesh(SvgIcon icon, Vector2 size, Matrix transform, float progress)
         {
             var motion = _part.Motion;
             var deformation = Matrix.CreateScale(1f + motion.ScaleDelta.X * progress, 1f + motion.ScaleDelta.Y * progress, 1f);
@@ -102,9 +151,9 @@ public sealed partial class VectorPathDemoUI
                 Matrix.CreateRotationZ(motion.Angle * progress) *
                 Matrix.CreateTranslation(motion.Pivot.X + motion.Shift.X * progress, motion.Pivot.Y + motion.Shift.Y * progress, 0f);
             if (progress != 0f && _part.BuildLayers is { } buildLayers)
-                return view.PrepareLayers(buildLayers(progress), size, transform, pose);
+                return SUISvgIcon.CompileLayers(icon.ViewBox, buildLayers(progress), size, transform, pose);
 
-            return view.PrepareLayerRange(_part.FirstLayer, _part.LayerCount, size, transform, pose);
+            return SUISvgIcon.CompileLayers(icon.ViewBox, icon.Layers.Slice(_part.FirstLayer, _part.LayerCount), size, transform, pose);
         }
     }
 

@@ -32,21 +32,59 @@ public sealed class PathMesh
     }
 }
 
-internal sealed class PathTessellator(Rectangle bounds, PathFillRule rule, bool antialias)
+internal sealed class PathTessellator
 {
-    private readonly Rectangle _bounds = bounds;
+    [ThreadStatic] private static PathTessellator _cached;
 
-    private readonly bool _evenOdd = rule is PathFillRule.EvenOdd or PathFillRule.InverseEvenOdd;
+    private Rectangle _bounds;
+    private bool _evenOdd;
+    private bool _inverse;
+    private bool _antialias;
 
-    private readonly bool _inverse = rule is PathFillRule.InverseNonZero or PathFillRule.InverseEvenOdd;
+    private PathTessellator() { }
 
-    private readonly bool _antialias = antialias;
+    // 租用期间从线程缓存取走实例，同一线程的嵌套计算也不会共享工作集合。
+    internal static PathTessellator Rent(Rectangle bounds, PathFillRule rule, bool antialias)
+    {
+        var tessellator = _cached ?? new PathTessellator();
+        _cached = null;
+        tessellator._bounds = bounds;
+        tessellator._evenOdd = rule is PathFillRule.EvenOdd or PathFillRule.InverseEvenOdd;
+        tessellator._inverse = rule is PathFillRule.InverseNonZero or PathFillRule.InverseEvenOdd;
+        tessellator._antialias = antialias;
+        return tessellator;
+    }
+
+    internal void Return()
+    {
+        _edges.Clear();
+        _vertices.Clear();
+        _indices.Clear();
+        _active.Clear();
+        _crossings.Clear();
+        _spans.Clear();
+        _events.Clear();
+        _coverageChanges.Clear();
+        _coveragePositions.Clear();
+        _previousSpans.Clear();
+        _currentSpans.Clear();
+        _coverageRow = null;
+        _bounds = default;
+        _evenOdd = false;
+        _inverse = false;
+        _antialias = false;
+        _cached ??= this;
+    }
 
     private readonly List<Edge> _edges = [];
 
     private readonly List<VertexPositionColor> _vertices = [];
 
     private readonly List<int> _indices = [];
+    private readonly List<Edge> _active = [];
+    private readonly List<(Edge Edge, double X)> _crossings = [];
+    private readonly List<(Edge Left, Edge Right)> _spans = [];
+    private readonly List<double> _events = [];
 
     private readonly Dictionary<int, double> _coverageChanges = [];
     private readonly List<int> _coveragePositions = [];
@@ -92,18 +130,17 @@ internal sealed class PathTessellator(Rectangle bounds, PathFillRule rule, bool 
         _edges.Sort((a, b) => a.Top.Y.CompareTo(b.Top.Y));
         var events = FindEvents();
 
-        var active = new List<Edge>();
-
-        var crossings = new List<(Edge Edge, double X)>();
-
-        var spans = new List<(Edge Left, Edge Right)>();
+        var active = _active;
+        active.Clear();
+        var crossings = _crossings;
+        var spans = _spans;
 
         var clipLeft = new Edge(new Vector2(_bounds.Left, _bounds.Top), new Vector2(_bounds.Left, _bounds.Bottom), 0);
 
         var clipRight = new Edge(new Vector2(_bounds.Right, _bounds.Top), new Vector2(_bounds.Right, _bounds.Bottom), 0);
 
         var next = 0;
-        for (int i = 0; i + 1 < events.Length; i++)
+        for (int i = 0; i + 1 < events.Count; i++)
         {
             var top = events[i];
 
@@ -172,11 +209,12 @@ internal sealed class PathTessellator(Rectangle bounds, PathFillRule rule, bool 
     }
 
     // 顶点、交点和裁剪边将路径分成水平带。每条带内，边的相对顺序固定。
-    private double[] FindEvents()
+    private List<double> FindEvents()
     {
-        var events = new SortedSet<double> { _bounds.Top, _bounds.Bottom };
-
-        var active = new List<Edge>();
+        var events = _events;
+        events.Add(_bounds.Top);
+        events.Add(_bounds.Bottom);
+        var active = _active;
         foreach (var edge in _edges)
         {
             var top = Math.Max((double)edge.Top.Y, _bounds.Top);
@@ -198,10 +236,16 @@ internal sealed class PathTessellator(Rectangle bounds, PathFillRule rule, bool 
             AddCrossing(events, top, bottom, x0 - _bounds.Right, x1 - _bounds.Right);
             active.Add(edge);
         }
-        return events.ToArray();
+        // 用连续缓冲排序去重，避免 SortedSet 每次插入都分配树节点。
+        events.Sort();
+        var count = 1;
+        for (var i = 1; i < events.Count; i++)
+            if (events[i] != events[count - 1]) events[count++] = events[i];
+        events.RemoveRange(count, events.Count - count);
+        return events;
     }
 
-    private static void AddCrossing(SortedSet<double> events, double top, double bottom, double a, double b)
+    private static void AddCrossing(List<double> events, double top, double bottom, double a, double b)
     {
         if ((a < 0d && b > 0d) || (a > 0d && b < 0d))
         {

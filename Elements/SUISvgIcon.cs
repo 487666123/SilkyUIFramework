@@ -105,6 +105,29 @@ public class SUISvgIcon : UIView
     }
 
     /// <inheritdoc/>
+    protected override void PrepareDraw(GameTime gameTime, DrawPreparationContext context)
+    {
+        base.PrepareDraw(gameTime, context);
+        if (DrawFromParent) return;
+        var (_, size) = GetIconDrawBounds();
+        if (size.X <= 0f || size.Y <= 0f) return;
+        CollectDrawMesh(gameTime, size, context.Transform, context.Batch);
+    }
+
+    /// <summary>在主线程检查缓存并提交固定输入；自定义动态图标需覆写以收集自己的计算。</summary>
+    protected virtual void CollectDrawMesh(GameTime gameTime, Vector2 size, Matrix transform, PathMeshPreparationBatch batch)
+    {
+        if (Icon is null && _path is null) return;
+        var key = GetMeshKey(size, LinearPart(transform));
+        if (_mesh is not null && _meshKey == key) return;
+        batch.Add(() => CompileMesh(key), mesh =>
+        {
+            _mesh = mesh;
+            _meshKey = key;
+        });
+    }
+
+    /// <inheritdoc/>
     protected override void Draw(GameTime gameTime, SpriteBatch spriteBatch)
     {
         base.Draw(gameTime, spriteBatch);
@@ -134,39 +157,34 @@ public class SUISvgIcon : UIView
     internal PathMesh PrepareMesh(Vector2 size, Matrix transform)
     {
         if (size.X <= 0f || size.Y <= 0f || (Icon is null && _path is null)) return EmptyMesh;
-        var linear = LinearPart(transform);
-        var key = Icon is { } artwork
-            ? new MeshKey(artwork, null, default, default, default, 0f, default, default, size, linear)
-            : new MeshKey(null, _path, ViewBox, FillColor, StrokeColor, StrokeWidth, StrokeLineCap, StrokeLineJoin, size, linear);
+        var key = GetMeshKey(size, LinearPart(transform));
         if (_mesh is not null && _meshKey == key) return _mesh;
-
-        if (Icon is { } icon)
-        {
-            _mesh = CompileLayers(icon.ViewBox, icon.Layers, size, linear);
-        }
-        else
-        {
-            var fill = new SvgIconLayer(_path, FillColor);
-            SvgIconLayer[] layers = StrokeColor.A == 0
-                ? [fill]
-                : [fill, new SvgIconLayer(_path, StrokeColor, new PathStroke(StrokeWidth, StrokeLineCap, StrokeLineJoin))];
-            _mesh = CompileLayers(ViewBox, layers, size, linear);
-        }
+        _mesh = CompileMesh(key);
         _meshKey = key;
         return _mesh;
     }
 
-    internal PathMesh PrepareLayerRange(int start, int count, Vector2 size, Matrix transform, Matrix pose) =>
-        PrepareLayers(Icon.Layers.Slice(start, count), size, transform, pose);
+    private MeshKey GetMeshKey(Vector2 size, Matrix linear) => Icon is { } artwork
+        ? new MeshKey(artwork, null, default, default, default, 0f, default, default, size, linear)
+        : new MeshKey(null, _path, ViewBox, FillColor, StrokeColor, StrokeWidth, StrokeLineCap, StrokeLineJoin, size, linear);
 
-    internal PathMesh PrepareLayers(ReadOnlySpan<SvgIconLayer> layers, Vector2 size, Matrix transform, Matrix pose) =>
-        CompileLayers(Icon.ViewBox, layers, size, LinearPart(transform), pose);
+    private static PathMesh CompileMesh(MeshKey key)
+    {
+        if (key.Icon is { } icon)
+            return CompileLayers(icon.ViewBox, icon.Layers, key.Size, key.Linear);
+
+        var fill = new SvgIconLayer(key.Path, key.Fill);
+        SvgIconLayer[] layers = key.Stroke.A == 0
+            ? [fill]
+            : [fill, new SvgIconLayer(key.Path, key.Stroke, new PathStroke(key.StrokeWidth, key.Cap, key.Join))];
+        return CompileLayers(key.ViewBox, layers, key.Size, key.Linear);
+    }
 
     private static Matrix LinearPart(Matrix transform) =>
         new(transform.M11, transform.M12, 0f, 0f, transform.M21, transform.M22, 0f, 0f,
             0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f);
 
-    private static PathMesh CompileLayers(Vector4 viewBox, ReadOnlySpan<SvgIconLayer> layers, Vector2 size, Matrix linear,
+    internal static PathMesh CompileLayers(Vector4 viewBox, ReadOnlySpan<SvgIconLayer> layers, Vector2 size, Matrix linear,
         Matrix? pose = null)
     {
         if (linear.M11 * linear.M22 - linear.M12 * linear.M21 == 0f) return EmptyMesh;
@@ -185,37 +203,63 @@ public class SUISvgIcon : UIView
         VectorPathBuilder.CheckTransform(pathTransform);
         if (bounds.Width <= 0 || bounds.Height <= 0) return new PathMesh([], [], pathTransform);
         var inverse = Matrix.Invert(pathTransform);
-        var vertices = new List<VertexPositionColor>();
-        var indices = new List<int>();
         var flattener = new PathFlattener(pathTransform);
         // 同次编译的图层使用同一变换，同一路径只展平一次。
         var contoursByPath = layers.Length > 1 ? new Dictionary<VectorPath, List<PathContour>>() : null;
-        foreach (var layer in layers)
+        // 只临时保存图层网格引用；最终结果数组独立持有，不归还数组池。
+        var meshes = System.Buffers.ArrayPool<PathMesh>.Shared.Rent(layers.Length);
+        try
         {
-            var end = layer.BottomColor ?? layer.Color;
-            if (layer.Color.A == 0 && end.A == 0) continue;
-            if (contoursByPath is null || !contoursByPath.TryGetValue(layer.Path, out var contours))
+            var vertexCount = 0;
+            var indexCount = 0;
+            for (var i = 0; i < layers.Length; i++)
             {
-                contours = flattener.Flatten(layer.Path);
-                contoursByPath?.Add(layer.Path, contours);
-            }
-            var mesh = layer.Stroke is { } stroke
-                ? PathRenderer.PrepareStroke(contours, stroke, pathTransform, bounds)
-                : PathRenderer.PrepareFill(contours, layer.Path.FillRule, pathTransform, bounds);
-            var startIndex = vertices.Count;
-            foreach (var vertex in mesh.Vertices)
-            {
-                var color = layer.Color;
-                if (end != color)
+                var layer = layers[i];
+                var end = layer.BottomColor ?? layer.Color;
+                if (layer.Color.A == 0 && end.A == 0) continue;
+                if (contoursByPath is null || !contoursByPath.TryGetValue(layer.Path, out var contours))
                 {
-                    var localY = Vector2.Transform(new Vector2(vertex.Position.X, vertex.Position.Y), inverse).Y;
-                    color = Color.Lerp(color, end, Math.Clamp((localY - viewBox.Y) / viewBox.W, 0f, 1f));
+                    contours = flattener.Flatten(layer.Path);
+                    contoursByPath?.Add(layer.Path, contours);
                 }
-                vertices.Add(new VertexPositionColor(vertex.Position, color * (vertex.Color.A / 255f)));
+                var mesh = layer.Stroke is { } stroke
+                    ? PathRenderer.PrepareStroke(contours, stroke, pathTransform, bounds)
+                    : PathRenderer.PrepareFill(contours, layer.Path.FillRule, pathTransform, bounds);
+                meshes[i] = mesh;
+                vertexCount = checked(vertexCount + mesh.Vertices.Length);
+                indexCount = checked(indexCount + mesh.Indices.Length);
             }
-            foreach (var index in mesh.Indices) indices.Add(index + startIndex);
+
+            var vertices = new VertexPositionColor[vertexCount];
+            var indices = new int[indexCount];
+            var vertexOffset = 0;
+            var indexOffset = 0;
+            for (var i = 0; i < layers.Length; i++)
+            {
+                var layer = layers[i];
+                var end = layer.BottomColor ?? layer.Color;
+                if (layer.Color.A == 0 && end.A == 0) continue;
+                var mesh = meshes[i];
+                var startIndex = vertexOffset;
+                foreach (var vertex in mesh.Vertices)
+                {
+                    var color = layer.Color;
+                    if (end != color)
+                    {
+                        var localY = Vector2.Transform(new Vector2(vertex.Position.X, vertex.Position.Y), inverse).Y;
+                        color = Color.Lerp(color, end, Math.Clamp((localY - viewBox.Y) / viewBox.W, 0f, 1f));
+                    }
+                    vertices[vertexOffset++] = new VertexPositionColor(vertex.Position, color * (vertex.Color.A / 255f));
+                }
+                foreach (var index in mesh.Indices) indices[indexOffset++] = index + startIndex;
+            }
+            return new PathMesh(vertices, indices, pathTransform);
         }
-        return new PathMesh(vertices.ToArray(), indices.ToArray(), pathTransform);
+        finally
+        {
+            // 清除引用，避免数组池长期持有已经失效的图层网格。
+            System.Buffers.ArrayPool<PathMesh>.Shared.Return(meshes, clearArray: true);
+        }
     }
 
     private void InvalidateIntrinsicSize()

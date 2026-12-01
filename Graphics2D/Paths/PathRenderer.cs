@@ -49,10 +49,17 @@ public sealed class PathRenderer : IDisposable
     internal static PathMesh PrepareFill(List<PathContour> contours, PathFillRule fillRule, Matrix transform,
         Rectangle pixelBounds, bool antialias = true)
     {
-        var tessellator = new PathTessellator(pixelBounds, fillRule, antialias);
-        foreach (var contour in contours)
-            tessellator.AddContour(contour.Points.Select(point => point.Position), transform);
-        return tessellator.Build(transform);
+        var tessellator = PathTessellator.Rent(pixelBounds, fillRule, antialias);
+        try
+        {
+            foreach (var contour in contours)
+                tessellator.AddContour(contour.Points.Select(point => point.Position), transform);
+            return tessellator.Build(transform);
+        }
+        finally
+        {
+            tessellator.Return();
+        }
     }
 
     /// <summary>准备描边网格。缩放或旋转改变时应重新准备，描边宽度跟随变换。</summary>
@@ -77,12 +84,18 @@ public sealed class PathRenderer : IDisposable
     internal static PathMesh PrepareStroke(List<PathContour> contours, PathStroke stroke, Matrix transform,
         Rectangle pixelBounds, bool antialias = true)
     {
-        var tessellator = new PathTessellator(pixelBounds, PathFillRule.NonZero, antialias);
-
-        var outlineTransform = stroke.Width == 0f ? Matrix.Identity : transform;
-        foreach (var outline in new PathStroker(stroke, transform).Stroke(contours))
-            tessellator.AddContour(outline, outlineTransform);
-        return tessellator.Build(transform);
+        var tessellator = PathTessellator.Rent(pixelBounds, PathFillRule.NonZero, antialias);
+        try
+        {
+            var outlineTransform = stroke.Width == 0f ? Matrix.Identity : transform;
+            foreach (var outline in new PathStroker(stroke, transform).Stroke(contours))
+                tessellator.AddContour(outline, outlineTransform);
+            return tessellator.Build(transform);
+        }
+        finally
+        {
+            tessellator.Return();
+        }
     }
 
     /// <summary>在 SilkyUI 的常规延迟批次内填充路径，使用当前 UI 变换和裁剪。</summary>
