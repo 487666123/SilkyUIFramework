@@ -261,7 +261,7 @@ public class SUIItemSlot : UIView
         var origin = frame.Size() * (iconAlign ?? new Vector2(0.5f));
 
         if (ItemLoader.PreDrawInInventory(item, spriteBatch, center, frame, item.GetAlpha(color),
-                item.GetColor(color), origin, sizeScale))
+                item.GetColor(color), origin, sizeScale, SpriteEffects.None))
         {
             spriteBatch.Draw(texture2D, center, frame, item.GetAlpha(color), 0f, origin, sizeScale,
                 SpriteEffects.None, 0f);
@@ -271,7 +271,7 @@ public class SUIItemSlot : UIView
         }
 
         ItemLoader.PostDrawInInventory(item, spriteBatch, center, frame, item.GetAlpha(color),
-            item.GetColor(color), origin, sizeScale);
+            item.GetColor(color), origin, sizeScale, SpriteEffects.None);
 
         // 陷阱类物品的红色 wire 指示器
         if (ItemID.Sets.TrapSigned[item.type])

@@ -24,4 +24,9 @@
 		<AdditionalFiles Include="**/*.txt" Exclude="bin/**/*;obj/**/*;.git/**/*;.idea/**/*;.vs/**/*" Pack="true" ModPath="%(Identity)" />
 	</ItemGroup>
 
+	<ItemGroup Condition="'$(Configuration)' == 'Release'">
+		<Compile Remove="UserInterfaces/VectorPathDemo*.cs" />
+		<AdditionalFiles Remove="UserInterfaces/VectorPathDemoUI.sui.xml" />
+	</ItemGroup>
+
 </Project>

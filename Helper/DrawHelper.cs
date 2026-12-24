@@ -24,7 +24,7 @@ public static class DrawHelper
 
         var origin = frame.Size() / 2f;
         if (ItemLoader.PreDrawInInventory(item, spriteBatch, center, frame, item.GetAlpha(lightColor),
-                item.GetColor(lightColor), origin, itemScale))
+                item.GetColor(lightColor), origin, itemScale, SpriteEffects.None))
         {
             spriteBatch.Draw(texture2D, center, frame, item.GetAlpha(lightColor), 0f, origin, itemScale,
                 SpriteEffects.None, 0f);
@@ -35,7 +35,7 @@ public static class DrawHelper
         }
 
         ItemLoader.PostDrawInInventory(item, spriteBatch, center, frame, item.GetAlpha(lightColor),
-            item.GetColor(lightColor), origin, itemScale);
+            item.GetColor(lightColor), origin, itemScale, SpriteEffects.None);
 
         if (ItemID.Sets.TrapSigned[item.type])
             Main.spriteBatch.Draw(TextureAssets.Wire.Value, center + new Vector2(14f) * itemScale,
