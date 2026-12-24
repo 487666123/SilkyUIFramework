@@ -1,4 +1,4 @@
-using SixLabors.ImageSharp;
+using StbImageNext;
 
 namespace SilkyUIFramework.Elements;
 
@@ -34,30 +34,31 @@ public class GifRenderer
     /// <param name="gifBytes">原始数据</param>
     public static GifRenderer ExtractGifFrames(byte[] gifBytes)
     {
-        // 解析图片数据
-        using var image = Image.Load<SixLabors.ImageSharp.PixelFormats.Rgba32>(gifBytes);
-
-        var frameCount = image.Frames.Count;
-        var texture2Ds = new Texture2D[frameCount];
-        var frameDelays = new int[frameCount];
-
-        for (var i = 0; i < frameCount; i++)
+        using var stream = new MemoryStream(gifBytes, writable: false);
+        var textures = new List<Texture2D>();
+        var frameDelays = new List<int>();
+        try
         {
-            var frame = image.Frames[i];
-            var gifMetadata = frame.Metadata.GetGifMetadata();
+            foreach (var frame in ImageResult.AnimatedGifFramesFromStream(stream, ColorComponents.RedGreenBlueAlpha))
+            {
+                // 解码器会复用像素缓冲区，读取下一帧前先上传纹理。
+                var texture = new Texture2D(Main.graphics.GraphicsDevice, frame.Width, frame.Height);
+                textures.Add(texture);
+                texture.SetData(frame.Data);
 
-            // GIF frame delay is in 1/100th of a second, convert to milliseconds
-            frameDelays[i] = gifMetadata.FrameDelay * 10;
+                // GIF 的最小非零帧间隔为 10 毫秒，避免全零间隔导致播放循环卡住。
+                frameDelays.Add(Math.Max(10, frame.DelayInMs));
+            }
 
-            var texture = new Texture2D(Main.graphics.GraphicsDevice, frame.Width, frame.Height);
-            var pixels = new byte[frame.Width * frame.Height * 4];
-            Console.WriteLine($"size: {frame.Width}x{frame.Height}");
-            frame.CopyPixelDataTo(pixels);
-            texture.SetData(pixels);
-            texture2Ds[i] = texture;
+            if (textures.Count == 0) throw new InvalidDataException("GIF 中没有可解码的帧。");
+
+            return new GifRenderer(textures.ToArray(), frameDelays.ToArray());
         }
-
-        return new GifRenderer(texture2Ds, frameDelays);
+        catch
+        {
+            foreach (var texture in textures) texture.Dispose();
+            throw;
+        }
     }
 
     /// <summary>
